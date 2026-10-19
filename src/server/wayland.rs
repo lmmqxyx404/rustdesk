@@ -545,8 +545,10 @@ pub(super) async fn check_init() -> ResultType<()> {
                 }
                 log::debug!("Attempting to fix logical size with try_fix_logical_size()");
                 try_fix_logical_size(&mut all);
-                *PIPEWIRE_INITIALIZED.write().unwrap() = true;
                 let num = all.len();
+                if num == 0 {
+                    bail!("Wayland portal returned no capturable displays");
+                }
                 let primary = super::display_service::get_primary_2(&all);
                 let mut displays = super::display_service::update_sync_displays(&all);
                 for display in displays.iter_mut() {
@@ -567,13 +569,18 @@ pub(super) async fn check_init() -> ResultType<()> {
                     num_cpus::get()
                 );
 
-                // Create individual CapDisplayInfo for each display with its own capturer
-                for (idx, display) in all.into_iter().enumerate() {
+                // Keep initialization transactional: a failed capturer must not leave an empty
+                // cache marked as initialized, or subsequent logins will skip PipeWire setup.
+                let mut capturers = Vec::with_capacity(num);
+                for display in all {
                     // No `with_context` here: the peer is shown `format!("{}", err)`, which
                     // renders only the outermost layer, and the mapped reason is the inner one.
-                    let capturer = Box::into_raw(Box::new(Capturer::new(display)?));
-                    let capturer = CapturerPtr(capturer);
+                    capturers.push(Box::new(Capturer::new(display)?));
+                }
 
+                // Create individual CapDisplayInfo for each display with its own capturer.
+                for (idx, capturer) in capturers.into_iter().enumerate() {
+                    let capturer = CapturerPtr(Box::into_raw(capturer));
                     let cap_display_info = Box::into_raw(Box::new(CapDisplayInfo {
                         rects: rects.clone(),
                         displays: displays.clone(),
@@ -585,6 +592,7 @@ pub(super) async fn check_init() -> ResultType<()> {
 
                     lock.insert(idx, cap_display_info as u64);
                 }
+                *PIPEWIRE_INITIALIZED.write().unwrap() = true;
             }
         }
     }
