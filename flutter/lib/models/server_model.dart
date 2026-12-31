@@ -143,7 +143,7 @@ class ServerModel with ChangeNotifier {
     _serverId = IDTextEditingController(text: _emptyIdShow);
 
     /*
-    // initital _hideCm at startup
+    // initial _hideCm at startup
     final verificationMethod =
         bind.mainGetOptionSync(key: kOptionVerificationMethod);
     final approveMode = bind.mainGetOptionSync(key: kOptionApproveMode);
@@ -174,7 +174,11 @@ class ServerModel with ChangeNotifier {
             hideCmWindow();
             if (_zeroClientLengthCounter++ == 12) {
               // 6 second
-              windowManager.close();
+              if (await bind.cmStopIfIdle()) {
+                windowManager.close();
+              } else {
+                _zeroClientLengthCounter = 0;
+              }
             }
           } else {
             _zeroClientLengthCounter = 0;
@@ -616,7 +620,9 @@ class ServerModel with ChangeNotifier {
               ? "View camera"
               : client.isTerminal
                   ? "Terminal"
-                  : "Share screen",
+                  : client.type_() == ClientType.portForward
+                      ? "TCP tunneling"
+                      : "Share screen",
       'Do you accept?',
       'android_new_connection_tip',
       () => sendLoginResponse(client, false),
@@ -656,7 +662,7 @@ class ServerModel with ChangeNotifier {
       return CustomAlertDialog(
         title:
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(translate(title)),
+          Flexible(child: Text(translate(title))),
           IconButton(onPressed: close, icon: const Icon(Icons.close))
         ]),
         content: Column(
@@ -695,7 +701,9 @@ class ServerModel with ChangeNotifier {
   void sendLoginResponse(Client client, bool res) async {
     if (res) {
       bind.cmLoginRes(connId: client.id, res: res);
-      if (!client.isFileTransfer && !client.isTerminal) {
+      if (!client.isFileTransfer &&
+          !client.isTerminal &&
+          client.portForward.isEmpty) {
         parent.target?.invokeMethod("start_capture");
       }
       parent.target?.invokeMethod("cancel_notification", client.id);
